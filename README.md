@@ -106,12 +106,12 @@ To list all accounts and their mapping to LunchMoney:
 docker compose run gocardless-lunchmoney setup --list-accounts
 ```
 
-### Map Account to LunchMoney Asset
+### Map Account to a Lunch Money Manual Account
 
-To map a GoCardless account to a LunchMoney asset:
+Pass the Lunch Money v2 manual account ID (formerly the asset ID) to `--map_asset`.
 
 ```sh
-docker compose run gocardless-lunchmoney setup --map_account ACCOUNT_ID --map_asset ASSET_ID
+docker compose run gocardless-lunchmoney setup --map_account ACCOUNT_ID --map_asset MANUAL_ACCOUNT_ID
 ```
 
 ### Sync Transactions
