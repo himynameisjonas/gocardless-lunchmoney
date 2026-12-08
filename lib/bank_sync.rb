@@ -124,7 +124,7 @@ class BankSync
           external_id: tx.data["transactionId"],
           currency: tx.data["transactionAmount"]["currency"].downcase,
           date: tx.data["valueDate"] || tx.data["bookingDate"],
-          payee: tx.data["creditorName"] || tx.data["remittanceInformationUnstructuredArray"]&.join(", "),
+          payee: tx.data["creditorName"] || tx.data["remittanceInformationUnstructuredArray"]&.join(", ") || tx.data["remittanceInformationUnstructured"],
           status: "cleared",
           asset_id: tx.account.lunch_money_id
         }
