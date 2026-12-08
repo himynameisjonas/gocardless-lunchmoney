@@ -2,52 +2,46 @@ require "net/http"
 require "json"
 
 class LunchMoneyClient
-  BASE_URL = "https://dev.lunchmoney.app/v1"
+  TRANSACTIONS_URL = "https://api.lunchmoney.dev/v2/transactions"
 
-  def create_transactions(transactions:)
-    post("/transactions", {
-      transactions:,
-      debit_as_negative: true,
-      apply_rules: true,
-      check_for_recurring: true
-    })
-  end
-
-  private
-
-  def post(path, body)
-    uri = URI("#{BASE_URL}#{path}")
+  def create_transaction(transaction)
+    uri = URI(TRANSACTIONS_URL)
     http = Net::HTTP.new(uri.host, uri.port)
     http.use_ssl = true
 
     request = Net::HTTP::Post.new(uri)
     request["Authorization"] = "Bearer #{LUNCH_MONEY_CONFIG[:access_token]}"
     request["Content-Type"] = "application/json"
-    request.body = body.to_json
+    request.body = JSON.generate(transactions: [transaction], apply_rules: true)
 
     response = http.request(request)
-    puts "Response code: #{response.code}"
-    puts "Body:"
-    puts response.body
+    unless response.code == "201"
+      raise "Lunch Money HTTP #{response.code}: #{response.body}"
+    end
 
-    handle_response(response)
+    confirm_transaction(response.body, transaction)
   end
 
-  def handle_response(response)
-    case response.code.to_i
-    when 200, 201
-      json = JSON.parse(response.body)
-      if json["error"]
-        raise "API Error: #{json["error"]}"
-      else
-        json
-      end
-    when 401
-      raise "Unauthorized: Invalid access token"
-    when 409
-      raise "Conflict: #{response.body}"
+  private
+
+  def confirm_transaction(body, transaction)
+    account_id = transaction.fetch(:manual_account_id)
+    external_id = transaction.fetch(:external_id)
+    receipt = JSON.parse(body.to_s, symbolize_names: true)
+
+    case receipt
+    in {transactions: [{id: Integer => id, manual_account_id: Integer => confirmed_account_id, external_id: ^external_id}],
+        skipped_duplicates: [], **nil} if id.positive? && confirmed_account_id == account_id
+      true
+    in {transactions: [], skipped_duplicates: [
+      {reason: "duplicate_external_id", request_transactions_index: Integer => index, existing_transaction_id: Integer => id,
+       request_transaction: {manual_account_id: Integer => confirmed_account_id, external_id: ^external_id}}
+    ], **nil} if id.positive? && index.zero? && confirmed_account_id == account_id
+      true
     else
-      raise "API Error (#{response.code}): #{response.body}"
+      raise "Lunch Money HTTP 201: response does not confirm the sent transaction"
     end
+  rescue JSON::ParserError
+    raise "Lunch Money HTTP 201: invalid JSON response"
   end
 end

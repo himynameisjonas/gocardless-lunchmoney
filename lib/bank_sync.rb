@@ -107,9 +107,8 @@ class BankSync
       end
 
       booked_transactions.each do |tx|
-        Transaction.find_or_create(external_id: tx["transactionId"]) do |t|
+        Transaction.find_or_create(account_id: account.id, external_id: tx["transactionId"]) do |t|
           t.data = tx
-          t.account_id = account.id
         end
       end
     end
@@ -118,28 +117,48 @@ class BankSync
   def push_transactions
     LOGGER.info "Pushing transactions..."
     Transaction.where(synced_at: nil).reverse_each do |transaction|
-      @lunch_money.create_transactions(transactions: [transaction].map { |tx|
-        {
-          amount: tx.data["transactionAmount"]["amount"].to_f,
-          external_id: tx.data["transactionId"],
-          currency: tx.data["transactionAmount"]["currency"].downcase,
-          date: tx.data["valueDate"] || tx.data["bookingDate"],
-          payee: tx.data["creditorName"] || tx.data["remittanceInformationUnstructuredArray"]&.join(", ") || tx.data["remittanceInformationUnstructured"],
-          status: "cleared",
-          asset_id: tx.account.lunch_money_id
-        }
-      })
-      transaction.update(synced_at: Time.now)
+      payload = lunch_money_transaction(transaction.data, transaction.account&.lunch_money_id)
+      @lunch_money.create_transaction(payload)
+      transaction.update(synced_at: Time.now, error: nil)
     rescue => e
-      if e.message.match?(/Key.*user_external_id.*already exists./)
-        transaction.update(synced_at: Time.now, error: e.message)
-      else
-        transaction.update(synced_at: nil, error: e.message)
-      end
+      Transaction.where(id: transaction.id, synced_at: nil).update(error: e.message)
     end
   end
 
   private
+
+  def lunch_money_transaction(data, lunch_money_id)
+    account_id = Integer(lunch_money_id, 10) if /\A[0-9]+\z/.match?(lunch_money_id)
+    unless account_id&.between?(1, 2_147_483_647)
+      raise ArgumentError, "Missing or invalid Lunch Money manual account mapping (lunch_money_id)"
+    end
+
+    external_id = data["transactionId"]
+    unless external_id.is_a?(String) && !external_id.strip.empty?
+      raise ArgumentError, "Missing GoCardless transactionId"
+    end
+
+    bank_amount = data.fetch("transactionAmount")
+    amount = bank_amount.fetch("amount")
+    unless /\A[+-]?\d+(?:\.\d{1,4})?\z/.match?(amount)
+      raise ArgumentError, "Invalid GoCardless transaction amount"
+    end
+
+    payee = data["creditorName"]
+    payee = data["remittanceInformationUnstructuredArray"]&.join(", ") if payee.to_s.empty?
+    payee = data["remittanceInformationUnstructured"] if payee.to_s.empty?
+
+    payload = {
+      amount: amount.start_with?("-") ? amount.delete_prefix("-") : "-#{amount.delete_prefix("+")}",
+      external_id: external_id,
+      currency: bank_amount.fetch("currency").downcase,
+      date: data["valueDate"] || data["bookingDate"],
+      status: "unreviewed",
+      manual_account_id: account_id
+    }
+    payload[:payee] = payee unless payee.to_s.empty?
+    payload
+  end
 
   def reconcile_renamed_account(req, current_account_ids, iban, new_account_id)
     return nil if iban.to_s.empty?
