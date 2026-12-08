@@ -86,7 +86,7 @@ class BankSync
 
   def fetch_transactions
     LOGGER.info "Fetching transactions..."
-    Account.where(lunch_money_id: nil).invert.where(status: "READY", last_synced_at: ..(Time.now - SYNC_INTERVAL)).each do |account|
+    Account.where(lunch_money_id: nil).invert.where(status: "READY").where(Sequel.|({last_synced_at: nil}, {last_synced_at: ..(Time.now - SYNC_INTERVAL)})).each do |account|
       LOGGER.info "fetching transactions for account: #{account[:account_id]}"
       response = @nordigen.get_account_transactions(account[:account_id])
 
